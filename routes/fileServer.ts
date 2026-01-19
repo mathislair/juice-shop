@@ -13,24 +13,34 @@ import * as challengeUtils from '../lib/challengeUtils'
 
 export function servePublicFiles () {
   return ({ params, query }: Request, res: Response, next: NextFunction) => {
-    const file = params.file
+    // FIXED: Sanitize null bytes BEFORE any other checks to prevent bypass
+    let file = security.cutOffPoisonNullByte(params.file)
 
-    if (!file.includes('/')) {
+    // FIXED: Block both forward and back slashes for path traversal protection
+    if (!file.includes('/') && !file.includes('\\')) {
       verify(file, res, next)
     } else {
       res.status(403)
-      next(new Error('File names cannot contain forward slashes!'))
+      next(new Error('File names cannot contain slashes!'))
     }
   }
 
   function verify (file: string, res: Response, next: NextFunction) {
+    // FIXED: Extension check now happens AFTER null byte removal
     if (file && (endsWithAllowlistedFileType(file) || (file === 'incident-support.kdbx'))) {
-      file = security.cutOffPoisonNullByte(file)
-
       challengeUtils.solveIf(challenges.directoryListingChallenge, () => { return file.toLowerCase() === 'acquisitions.md' })
       verifySuccessfulPoisonNullByteExploit(file)
 
-      res.sendFile(path.resolve('ftp/', file))
+      // FIXED: Validate the resolved path is within ftp directory
+      const resolvedPath = path.resolve('ftp/', file)
+      const ftpDir = path.resolve('ftp/')
+      if (!resolvedPath.startsWith(ftpDir)) {
+        res.status(403)
+        next(new Error('Access denied!'))
+        return
+      }
+
+      res.sendFile(resolvedPath)
     } else {
       res.status(403)
       next(new Error('Only .md and .pdf files are allowed!'))
